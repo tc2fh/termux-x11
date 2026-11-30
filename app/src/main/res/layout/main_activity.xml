@@ -288,6 +288,21 @@
          keys never cover it. Right end, not left: the mobile UI's dock puts its
          search icon in the bottom-left corner (device test, CONTINUATION 2). -->
     <ImageButton
+        android:id="@+id/trackpad_mode_button"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="50dp"
+        android:layout_marginBottom="4dp"
+        android:padding="6dp"
+        android:background="@drawable/trackpad_button_bg"
+        android:foreground="?android:attr/selectableItemBackgroundBorderless"
+        android:src="@drawable/ic_trackpad"
+        android:contentDescription="@string/trackpad_mode_button"
+        android:visibility="gone"
+        tools:ignore="PxUsage" />
+
+    <ImageButton
         android:id="@+id/extra_keys_button"
         android:layout_width="36dp"
         android:layout_height="36dp"
