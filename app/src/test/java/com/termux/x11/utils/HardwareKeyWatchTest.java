@@ -1,5 +1,6 @@
 package com.termux.x11.utils;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -48,5 +49,26 @@ public class HardwareKeyWatchTest {
         assertFalse(counts(KeyEvent.ACTION_DOWN, 0, false, KEYBOARD, InputDevice.KEYBOARD_TYPE_NONE));
         // A mouse synthesizes side-button keys; it is not a keyboard either.
         assertFalse(counts(KeyEvent.ACTION_DOWN, 0, false, InputDevice.SOURCE_MOUSE, ALPHABETIC));
+    }
+
+    @Test
+    public void resetClearsLastKeyDownUptime() {
+        HardwareKeyWatch.reset();
+        assertEquals(0L, HardwareKeyWatch.lastKeyDownUptime());
+
+        HardwareKeyWatch.noteAt(false, KEYBOARD, ALPHABETIC, KeyEvent.ACTION_DOWN, 0, 12_345L);
+        assertEquals(12_345L, HardwareKeyWatch.lastKeyDownUptime());
+
+        HardwareKeyWatch.reset();
+        assertEquals(0L, HardwareKeyWatch.lastKeyDownUptime());
+    }
+
+    @Test
+    public void resetLeavesIgnoredEventsAtZero() {
+        HardwareKeyWatch.reset();
+        HardwareKeyWatch.noteAt(true, KEYBOARD, ALPHABETIC, KeyEvent.ACTION_DOWN, 0, 99_999L);
+        assertEquals(0L, HardwareKeyWatch.lastKeyDownUptime());
+        HardwareKeyWatch.reset();
+        assertEquals(0L, HardwareKeyWatch.lastKeyDownUptime());
     }
 }

@@ -62,6 +62,22 @@ public final class HardwareKeyWatch {
         lastKeyDownUptime = SystemClock.uptimeMillis();
     }
 
+    /** Package-private helper so JVM tests can record a timestamp and exercise {@link #reset()}. */
+    static void noteAt(boolean virtual, int sources, int keyboardType, int action, int repeatCount, long uptimeMs) {
+        if (!counts(virtual, sources, keyboardType, action, repeatCount))
+            return;
+        lastKeyDownUptime = uptimeMs;
+    }
+
+    /**
+     * Resets the recorded hardware key-down timestamp back to {@code 0L} (for example when an
+     * external keyboard disconnects, so auto-IME recovers immediately without waiting out the
+     * recent-typing window).
+     */
+    public static void reset() {
+        lastKeyDownUptime = 0L;
+    }
+
     /** {@link SystemClock#uptimeMillis()} of the last hardware key-down, 0 when none was seen. */
     public static long lastKeyDownUptime() {
         return lastKeyDownUptime;

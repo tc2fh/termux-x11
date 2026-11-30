@@ -35,6 +35,8 @@ import com.termux.x11.LoriePreferences;
 import com.termux.x11.LorieView;
 import com.termux.x11.MainActivity;
 import com.termux.x11.Prefs;
+import com.termux.x11.utils.DockedInput;
+import com.termux.x11.utils.HardwareKeyWatch;
 import com.termux.x11.utils.SamsungDexUtils;
 
 import java.lang.annotation.Retention;
@@ -217,7 +219,8 @@ public class TouchInputHandler {
             @Override
             public void onInputDeviceRemoved(int deviceId) {
                 android.util.Log.d("InputDeviceListener", "device removed");
-                refreshInputDevices();
+                if (!refreshInputDevicesInternal())
+                    HardwareKeyWatch.reset();
             }
 
             @Override
@@ -236,8 +239,13 @@ public class TouchInputHandler {
     }
 
     static public void refreshInputDevices() {
+        refreshInputDevicesInternal();
+    }
+
+    private static boolean refreshInputDevicesInternal() {
         AtomicBoolean stylusAvailable = new AtomicBoolean(false);
         AtomicBoolean externalKeyboardAvailable = new AtomicBoolean(false);
+        AtomicBoolean desktopKeyboardAvailable = new AtomicBoolean(false);
         android.util.Log.d("DEVICES", "external keyboard connected " + stylusAvailable.get());
         Arrays.stream(InputDevice.getDeviceIds())
                 .mapToObj(InputDevice::getDevice)
@@ -252,13 +260,19 @@ public class TouchInputHandler {
                     if (device.supportsSource(InputDevice.SOURCE_STYLUS))
                         stylusAvailable.set(true);
 
-                    if (device.supportsSource(InputDevice.SOURCE_KEYBOARD) && device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC && isExternal(device))
+                    if (DockedInput.isDesktopKeyboard(device.isVirtual(), device.getSources(), device.getKeyboardType()))
+                        desktopKeyboardAvailable.set(true);
+
+                    if (!device.isVirtual() && device.supportsSource(InputDevice.SOURCE_KEYBOARD) && device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC && isExternal(device))
                         externalKeyboardAvailable.set(true);
                 });
         android.util.Log.d("DEVICES", "requesting stylus " + stylusAvailable.get());
         android.util.Log.d("DEVICES", "external keyboard connected " + externalKeyboardAvailable.get());
         LorieView.requestStylusEnabled(stylusAvailable.get());
-        MainActivity.getInstance().setExternalKeyboardConnected(externalKeyboardAvailable.get());
+        MainActivity activity = MainActivity.getInstance();
+        if (activity != null)
+            activity.setExternalKeyboardConnected(externalKeyboardAvailable.get());
+        return desktopKeyboardAvailable.get();
     }
 
     boolean isDexEvent(MotionEvent event) {
