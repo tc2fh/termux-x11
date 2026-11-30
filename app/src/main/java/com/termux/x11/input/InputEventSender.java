@@ -34,6 +34,7 @@ public final class InputEventSender {
     public boolean preferScancodes = false;
     public boolean pointerCapture = false;
     public boolean scaleTouchpad = false;
+    public float trackpadSpeedFactor = 1.0f;
     public float capturedPointerSpeedFactor = 100;
     public boolean dexMetaKeyCapture = false;
     public boolean pauseKeyInterceptingWithEsc = false;

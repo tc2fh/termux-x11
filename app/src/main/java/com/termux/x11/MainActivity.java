@@ -68,6 +68,7 @@ import androidx.viewpager.widget.ViewPager;
 import com.termux.x11.input.InputEventSender;
 import com.termux.x11.input.InputStub;
 import com.termux.x11.input.TouchInputHandler;
+import com.termux.x11.input.TrackpadPolicy;
 import com.termux.x11.utils.FullscreenWorkaround;
 import com.termux.x11.utils.HardwareKeyWatch;
 import com.termux.x11.utils.KeyboardCapture;
@@ -108,6 +109,7 @@ public class MainActivity extends AppCompatActivity {
      * "toggle additional key bar" input action flip it via toggleExtraKeys().
      */
     private boolean extraKeysVisible = false;
+    private ImageButton trackpadModeButton;
 
     public static Prefs prefs = null;
 
@@ -130,9 +132,10 @@ public class MainActivity extends AppCompatActivity {
             } else if (ACTION_STOP.equals(intent.getAction())) {
                 finishAffinity();
             } else if (ACTION_PREFERENCES_CHANGED.equals(intent.getAction())) {
-                Log.d("MainActivity", "preference: " + intent.getStringExtra("key"));
-                if (!"additionalKbdVisible".equals(intent.getStringExtra("key")))
-                    onPreferencesChanged("");
+                String key = intent.getStringExtra("key");
+                Log.d("MainActivity", "preference: " + key);
+                if (!"additionalKbdVisible".equals(key))
+                    onPreferencesChanged(key != null ? key : "");
             } else if (ACTION_CUSTOM.equals(intent.getAction())) {
                 android.util.Log.d("ACTION_CUSTOM", "action " + intent.getStringExtra("what"));
                 mInputHandler.extractUserActionFromPreferences(prefs, intent.getStringExtra("what")).accept(0, true);
@@ -177,9 +180,10 @@ public class MainActivity extends AppCompatActivity {
 
         prefs = new Prefs(this);
         showIMEWhileExternalConnected = prefs.showIMEWhileExternalConnected.get();
-        int modeValue = Integer.parseInt(prefs.touchMode.get()) - 1;
-        if (modeValue > 2)
-            prefs.touchMode.put("1");
+        String rawTouchMode = prefs.touchMode.get();
+        int normalisedTouchMode = TrackpadPolicy.normaliseMode(rawTouchMode);
+        if (!String.valueOf(normalisedTouchMode).equals(rawTouchMode))
+            prefs.touchMode.put(String.valueOf(normalisedTouchMode));
 
         oldFullscreen = prefs.fullscreen.get();
         oldHideCutout = prefs.hideCutout.get();
@@ -213,6 +217,9 @@ public class MainActivity extends AppCompatActivity {
         applyPhoshdroidPadding();
 
         mInputHandler = new TouchInputHandler(this, new InputEventSender(lorieView));
+        mInputHandler.setInputMode(TrackpadPolicy.normaliseMode(prefs.touchMode.get()));
+        mInputHandler.setTrackpadSpeedFactor(TrackpadPolicy.clampSpeedFactor(prefs.trackpadSpeedFactor.get()));
+        mInputHandler.setTapToMove(prefs.tapToMove.get());
         mLorieKeyListener = (v, k, e) -> {
             InputDevice dev = e.getDevice();
             boolean result = mInputHandler.sendKeyEvent(e);
@@ -279,6 +286,7 @@ public class MainActivity extends AppCompatActivity {
         initStylusAuxButtons();
         initMouseAuxButtons();
         initExtraKeysButton();
+        initTrackpadModeButton();
 
         if (SDK_INT >= VERSION_CODES.TIRAMISU
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PERMISSION_GRANTED
@@ -471,7 +479,9 @@ public class MainActivity extends AppCompatActivity {
 
     private void showMouseAuxButtons(boolean show) {
         View v = findViewById(R.id.mouse_buttons);
-        v.setVisibility((LorieView.connected() && show && "1".equals(prefs.touchMode.get())) ? View.VISIBLE : View.GONE);
+        if (v == null)
+            return;
+        v.setVisibility((LorieView.connected() && show && TrackpadPolicy.isTrackpad(currentInputMode())) ? View.VISIBLE : View.GONE);
         v.setAlpha(isInPictureInPictureMode ? 0.f : 0.7f);
         makeSureHelpersAreVisibleAndInScreenBounds();
     }
@@ -653,6 +663,11 @@ public class MainActivity extends AppCompatActivity {
         if ("additionalKbdVisible".equals(key))
             return;
 
+        if ("touchMode".equals(key) || "trackpadSpeedFactor".equals(key) || "tapToMove".equals(key)) {
+            runOnUiThread(() -> applyTrackpadPreferenceFastPath(key));
+            return;
+        }
+
         handler.removeCallbacks(preferencesChangedCallback);
         handler.postDelayed(preferencesChangedCallback, 100);
     }
@@ -805,22 +820,149 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * r12: the button follows the surface (visible while the X view is, gone on
-     * the disconnected stub and in PiP) and rides above the extra-key bar while
-     * the bar is shown, so the keys never cover it. Called from onCreate and
-     * from every path that re-evaluates the bar.
+     * Floating trackpad-mode toggle beside the extra-key bar summon button.
+     * Tap toggles between Trackpad and Direct Touch live; long-press while in
+     * Trackpad mode toggles the on-screen mouse buttons helper.
+     */
+    private void initTrackpadModeButton() {
+        trackpadModeButton = findViewById(R.id.trackpad_mode_button);
+        if (trackpadModeButton == null)
+            return;
+        trackpadModeButton.setOnClickListener(v -> toggleTrackpadMode());
+        trackpadModeButton.setOnLongClickListener(v -> {
+            if (TrackpadPolicy.isTrackpad(currentInputMode())) {
+                toggleMouseAuxButtons();
+                return true;
+            }
+            return false;
+        });
+        layoutExtraKeysButton();
+    }
+
+    private int currentInputMode() {
+        if (mInputHandler != null)
+            return mInputHandler.getInputMode();
+        return TrackpadPolicy.normaliseMode(prefs != null ? prefs.touchMode.get() : null);
+    }
+
+    private void wakeCursorIfNeeded(int prevMode, int nextMode) {
+        LorieView lorieView = getLorieView();
+        if (lorieView != null && TrackpadPolicy.shouldWakeCursor(prevMode, nextMode, LorieView.connected())) {
+            lorieView.sendMouseEvent(1f, 0f, InputStub.BUTTON_UNDEFINED, false, true);
+            lorieView.sendMouseEvent(-1f, 0f, InputStub.BUTTON_UNDEFINED, false, true);
+        }
+    }
+
+    private void applyTrackpadPreferenceFastPath(String key) {
+        if (prefs == null || mInputHandler == null)
+            return;
+        if ("touchMode".equals(key)) {
+            int prevMode = mInputHandler.getInputMode();
+            int nextMode = TrackpadPolicy.normaliseMode(prefs.touchMode.get());
+            if (prevMode != nextMode) {
+                mInputHandler.setInputMode(nextMode);
+                wakeCursorIfNeeded(prevMode, nextMode);
+            }
+            mInputHandler.setScaleTouchpad(prefs.scaleTouchpad.get()
+                    && TrackpadPolicy.isTrackpad(nextMode)
+                    && !"native".equals(prefs.displayResolutionMode.get()));
+            showMouseAuxButtons(prefs.showMouseHelper.get());
+            layoutExtraKeysButton();
+        } else if ("trackpadSpeedFactor".equals(key)) {
+            mInputHandler.setTrackpadSpeedFactor(TrackpadPolicy.clampSpeedFactor(prefs.trackpadSpeedFactor.get()));
+        } else if ("tapToMove".equals(key)) {
+            mInputHandler.setTapToMove(prefs.tapToMove.get());
+        }
+    }
+
+    public void toggleTrackpadMode() {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed())
+                return;
+            int nextMode = TrackpadPolicy.toggleTrackpad(currentInputMode());
+            setTrackpadMode(TrackpadPolicy.isTrackpad(nextMode), true);
+        });
+    }
+
+    public void setTrackpadMode(boolean enabled, boolean persist) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed())
+                return;
+            int prevMode = currentInputMode();
+            int nextMode = enabled ? TrackpadPolicy.MODE_TRACKPAD : TrackpadPolicy.MODE_TOUCH;
+            if (mInputHandler != null) {
+                if (prevMode != nextMode)
+                    mInputHandler.setInputMode(nextMode);
+                boolean scaleTouchpad = prefs != null
+                        && prefs.scaleTouchpad.get()
+                        && TrackpadPolicy.isTrackpad(nextMode)
+                        && !"native".equals(prefs.displayResolutionMode.get());
+                mInputHandler.setScaleTouchpad(scaleTouchpad);
+            }
+            if (persist && prefs != null)
+                prefs.touchMode.put(String.valueOf(nextMode));
+            if (prefs != null)
+                showMouseAuxButtons(prefs.showMouseHelper.get());
+            layoutExtraKeysButton();
+            wakeCursorIfNeeded(prevMode, nextMode);
+            int speed = prefs != null
+                    ? TrackpadPolicy.clampSpeedPercent(prefs.trackpadSpeedFactor.get())
+                    : TrackpadPolicy.DEFAULT_SPEED_PERCENT;
+            Log.i("Phoshdroid", "input: trackpad-mode enabled=" + enabled + " speed=" + speed);
+        });
+    }
+
+    public void applyTrackpadSpeed(int percent) {
+        int clamped = TrackpadPolicy.clampSpeedPercent(percent);
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed())
+                return;
+            if (prefs != null)
+                prefs.get().edit().putInt("trackpadSpeedFactor", clamped).commit();
+            if (mInputHandler != null)
+                mInputHandler.setTrackpadSpeedFactor(TrackpadPolicy.clampSpeedFactor(clamped));
+        });
+    }
+
+    public void applyTapToMove(boolean enabled) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed())
+                return;
+            if (prefs != null)
+                prefs.tapToMove.put(enabled);
+            if (mInputHandler != null)
+                mInputHandler.setTapToMove(enabled);
+        });
+    }
+
+    /**
+     * r12: the floating buttons follow the surface (visible while the X view is,
+     * gone on the disconnected stub and in PiP) and ride above the extra-key bar
+     * while the bar is shown, so the keys never cover them. Called from onCreate
+     * and from every path that re-evaluates the bar or input mode.
      */
     private void layoutExtraKeysButton() {
-        View button = findViewById(R.id.extra_keys_button);
-        if (button == null)
-            return;
-        boolean show = LorieView.connected() && !isInPictureInPictureMode;
-        button.setVisibility(show ? View.VISIBLE : View.GONE);
-        button.setAlpha(show ? 1.f : 0.f);
         ViewPager pager = getTerminalToolbarViewPager();
-        ViewGroup.LayoutParams lp = pager.getLayoutParams();
-        int lift = (pager.getVisibility() == View.VISIBLE && lp != null) ? lp.height : 0;
-        button.setTranslationY(-lift);
+        ViewGroup.LayoutParams lp = pager != null ? pager.getLayoutParams() : null;
+        int toolbarHeightPx = (pager != null && pager.getVisibility() == View.VISIBLE && lp != null) ? lp.height : 0;
+        TrackpadPolicy.ButtonState state = TrackpadPolicy.buttonState(
+                LorieView.connected(), isInPictureInPictureMode, currentInputMode(), toolbarHeightPx);
+
+        View button = findViewById(R.id.extra_keys_button);
+        if (button != null) {
+            button.setVisibility(state.visible ? View.VISIBLE : View.GONE);
+            button.setAlpha(state.visible ? 1.f : 0.f);
+            button.setTranslationY(state.translationY);
+        }
+
+        ImageButton trackpadBtn = trackpadModeButton != null ? trackpadModeButton : findViewById(R.id.trackpad_mode_button);
+        if (trackpadBtn != null) {
+            trackpadBtn.setVisibility(state.visible ? View.VISIBLE : View.GONE);
+            trackpadBtn.setAlpha(state.visible ? 1.f : 0.f);
+            trackpadBtn.setTranslationY(state.translationY);
+            trackpadBtn.setSelected(state.active);
+            trackpadBtn.setContentDescription(getString(state.active ? R.string.trackpad_mode_on : R.string.trackpad_mode_off));
+        }
     }
 
     public boolean handleKey(KeyEvent e) {
@@ -1178,7 +1320,7 @@ public class MainActivity extends AppCompatActivity {
         runOnUiThread(()-> {
             boolean connected = LorieView.connected();
             setTerminalToolbarView();
-            findViewById(R.id.mouse_buttons).setVisibility(prefs.showMouseHelper.get() && "1".equals(prefs.touchMode.get()) && connected ? View.VISIBLE : View.GONE);
+            showMouseAuxButtons(prefs.showMouseHelper.get());
             findViewById(R.id.stub).setVisibility(connected?View.INVISIBLE:View.VISIBLE);
             getLorieView().setVisibility(connected?View.VISIBLE:View.INVISIBLE);
 

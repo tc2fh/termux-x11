@@ -11,6 +11,9 @@
     <string name="help_button_text">   HELP   </string>
     <string name="exit_button_text">   EXIT   </string>
     <string name="extra_keys_button">Show key bar or hide keyboard controls</string>
+    <string name="trackpad_mode_button">Toggle trackpad mode</string>
+    <string name="trackpad_mode_on">Trackpad mode on</string>
+    <string name="trackpad_mode_off">Direct touch mode</string>
     <string name="extra_keys_config_desc">Here you can set value of extra-keys variable like in Termux app (read <a href="http://wiki.termux.com/wiki/Touch_Keyboard#Extra_Keys_Row">this</a>) and more \n
 E.g. <b>META</b> for <i>META key</i>, \n
 <b>KEYBOARD</b> for <i>soft keyboard toggling key</i>, \n
@@ -24,6 +27,7 @@ E.g. <b>META</b> for <i>META key</i>, \n
     <string name="lorie_notification_restart_activity">Restart</string>
     <string name="lorie_notification_toggle_soft_keyboard">Toggle IME</string>
     <string name="lorie_notification_toggle_additional_key_bar">Toggle additional keyboard</string>
+    <string name="lorie_notification_toggle_trackpad_mode">Toggle trackpad</string>
     <string name="lorie_notification_release_pointer_and_keyboard_capture">Release captures</string>
     <string name="lorie_notification_toggle_fullscreen">Toggle fullscreen</string>
 
@@ -54,6 +58,7 @@ E.g. <b>META</b> for <i>META key</i>, \n
 
     <string name="lorie_pref_touchMode">Touchscreen input mode</string>
     <string name="lorie_pref_scaleTouchpad">Apply display scale factor to touchpad</string>
+    <string name="lorie_pref_trackpadSpeedFactor">Trackpad pointer speed, %</string>
     <string name="lorie_pref_showStylusClickOverride">Show stylus click options</string>
     <string name="lorie_pref_showStylusClickOverride_summary">Stylus touch override, left, middle or right click (stylus only)</string>
     <string name="lorie_pref_stylusIsMouse">Enable stylus mouse mode</string>

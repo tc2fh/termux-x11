@@ -80,6 +80,7 @@ public class TouchInputHandler {
     }
 
     private final RenderData mRenderData;
+    private final GestureListener mGestureListener;
     private final GestureDetector mScroller;
     private final TapGestureDetector mTapDetector;
     private final StylusListener mStylusListener = new StylusListener();
@@ -91,6 +92,7 @@ public class TouchInputHandler {
     private final SwipeDetector mSwipePinchDetector;
 
     private InputStrategyInterface mInputStrategy;
+    private int mInputMode = InputMode.TOUCH;
     private final InputEventSender mInjector;
     private final MainActivity mActivity;
     private final DisplayMetrics mMetrics = new DisplayMetrics();
@@ -182,8 +184,8 @@ public class TouchInputHandler {
             mDisplayManager.registerDisplayListener(mDisplayListener, null);
         }
 
-        GestureListener listener = new GestureListener();
-        mScroller = new GestureDetector(/*desktop*/ activity, listener, null, false);
+        mGestureListener = new GestureListener();
+        mScroller = new GestureDetector(/*desktop*/ activity, mGestureListener, null, false);
 
         // If long-press is enabled, the gesture-detector will not emit any further onScroll
         // notifications after the onLongPress notification. Since onScroll is being used for
@@ -191,7 +193,7 @@ public class TouchInputHandler {
         // down too long.
         mScroller.setIsLongpressEnabled(false);
 
-        mTapDetector = new TapGestureDetector(/*desktop*/ activity, listener);
+        mTapDetector = new TapGestureDetector(/*desktop*/ activity, mGestureListener);
         mSwipePinchDetector = new SwipeDetector(/*desktop*/ activity);
 
         // The threshold needs to be bigger than the ScaledTouchSlop used by the gesture-detectors,
@@ -398,15 +400,43 @@ public class TouchInputHandler {
         MainActivity.getRealMetrics(mMetrics);
     }
 
+    public int getInputMode() {
+        return mInputMode;
+    }
+
     public void setInputMode(@InputMode int inputMode) {
-        if (mTouchpadHandler == null)
+        if (mInputStrategy != null)
+            mInputStrategy.cancel();
+        mIsDragging = false;
+        mSuppressCursorMovement = false;
+        if (mGestureListener != null)
+            mGestureListener.cancelPendingTaps();
+
+        if (mTouchpadHandler == null) {
+            mInputMode = InputMode.TRACKPAD;
             mInputStrategy = new InputStrategyInterface.TrackpadInputStrategy(mInjector);
-        else if (inputMode == InputMode.TOUCH)
+        } else if (inputMode == InputMode.TOUCH) {
+            mInputMode = InputMode.TOUCH;
             mInputStrategy = new InputStrategyInterface.NullInputStrategy();
-        else if (inputMode == InputMode.SIMULATED_TOUCH)
+        } else if (inputMode == InputMode.SIMULATED_TOUCH) {
+            mInputMode = InputMode.SIMULATED_TOUCH;
             mInputStrategy = new InputStrategyInterface.SimulatedTouchInputStrategy(mRenderData, mInjector, mActivity);
-        else
+        } else {
+            mInputMode = InputMode.TRACKPAD;
             mInputStrategy = new InputStrategyInterface.TrackpadInputStrategy(mInjector);
+        }
+    }
+
+    public void setTrackpadSpeedFactor(float factor) {
+        mInjector.trackpadSpeedFactor = factor;
+    }
+
+    public void setTapToMove(boolean enabled) {
+        mInjector.tapToMove = enabled;
+    }
+
+    public void setScaleTouchpad(boolean enabled) {
+        mInjector.scaleTouchpad = enabled;
     }
 
     public void setCapturingEnabled(boolean enabled) {
@@ -436,13 +466,15 @@ public class TouchInputHandler {
     }
 
     public void reloadPreferences(Prefs p) {
-        setInputMode(Integer.parseInt(p.touchMode.get()));
+        int mode = TrackpadPolicy.normaliseMode(p.touchMode.get());
+        setInputMode(mode);
         mInjector.tapToMove = p.tapToMove.get();
         mInjector.preferScancodes = p.preferScancodes.get();
         mInjector.pointerCapture = p.pointerCapture.get();
         mInjector.scaleTouchpad = p.scaleTouchpad.get() &&
-                "1".equals(p.touchMode.get()) &&
+                TrackpadPolicy.isTrackpad(mode) &&
                 !"native".equals(p.displayResolutionMode.get());
+        mInjector.trackpadSpeedFactor = TrackpadPolicy.clampSpeedFactor(p.trackpadSpeedFactor.get());
         mInjector.capturedPointerSpeedFactor = ((float) p.capturedPointerSpeedFactor.get())/100;
         mInjector.dexMetaKeyCapture = p.dexMetaKeyCapture.get();
         mInjector.stylusIsMouse = p.stylusIsMouse.get();
@@ -492,6 +524,13 @@ public class TouchInputHandler {
         switch(pref.asList().get()) {
             case "toggle soft keyboard": return (key, down) -> { if (down) MainActivity.toggleKeyboardVisibility(mActivity); };
             case "toggle additional key bar": return (key, down) -> { if (down) mActivity.toggleExtraKeys(); };
+            case "toggle trackpad mode": return (key, down) -> {
+                if (down) {
+                    MainActivity activity = MainActivity.getInstance();
+                    if (activity != null)
+                        activity.toggleTrackpadMode();
+                }
+            };
             case "open preferences": return (key, down) -> { if (down) mActivity.startActivity(new Intent(mActivity, LoriePreferences.class) {{ setAction(Intent.ACTION_MAIN); }}); };
             case "release pointer and keyboard capture": return (key, down) -> { if (down) setCapturingEnabled(false); };
             case "toggle fullscreen": return (key, down) -> { if (down) MainActivity.prefs.fullscreen.put(!MainActivity.prefs.fullscreen.get()); };
@@ -521,6 +560,7 @@ public class TouchInputHandler {
             case "exit":
             case "toggle soft keyboard":
             case "toggle additional key bar":
+            case "toggle trackpad mode":
             case "release pointer and keyboard capture":
                 return PendingIntent.getBroadcast(mActivity, requestCode, new Intent(MainActivity.ACTION_CUSTOM) {{
                     putExtra("what", name);
@@ -605,6 +645,10 @@ public class TouchInputHandler {
             return true;
         });
 
+        void cancelPendingTaps() {
+            mGestureListenerHandler.removeCallbacksAndMessages(null);
+        }
+
         /**
          * Called when the user drags one or more fingers across the touchscreen.
          */
@@ -661,10 +705,10 @@ public class TouchInputHandler {
                 return false;
 
             if (mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy) {
-                if (mInjector.scaleTouchpad) {
-                    distanceX *= mRenderData.scale.x;
-                    distanceY *= mRenderData.scale.y;
-                }
+                boolean isHardwareTouchpad = (e2.getSource() & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD;
+                float speedFactor = isHardwareTouchpad ? 1.0f : mInjector.trackpadSpeedFactor;
+                distanceX = TrackpadPolicy.scaleDelta(distanceX, mInjector.scaleTouchpad, mRenderData.scale.x, speedFactor);
+                distanceY = TrackpadPolicy.scaleDelta(distanceY, mInjector.scaleTouchpad, mRenderData.scale.y, speedFactor);
                 moveCursorByOffset(distanceX, distanceY);
             }
             if (mInputStrategy instanceof InputStrategyInterface.SimulatedTouchInputStrategy && mIsDragging) {

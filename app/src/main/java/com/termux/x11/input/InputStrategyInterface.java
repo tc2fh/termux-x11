@@ -47,6 +47,11 @@ public interface InputStrategyInterface {
      */
     void onScroll(float distanceX, float distanceY);
 
+    /**
+     * Releases any held button state when input is cancelled or the strategy is replaced.
+     */
+    default void cancel() {}
+
     class NullInputStrategy implements InputStrategyInterface {
         @Override public void onTap(int button) {}
         @Override public boolean onPressAndHold(int button, boolean force) { return false; }
@@ -153,6 +158,8 @@ public interface InputStrategyInterface {
 
         @Override
         public boolean onPressAndHold(int button, boolean force) {
+            if (mHeldButton != InputStub.BUTTON_UNDEFINED)
+                cancel();
             mInjector.sendMouseDown(button, false);
             mHeldButton = button;
             return true;
@@ -165,7 +172,17 @@ public interface InputStrategyInterface {
 
         @Override
         public void onMotionEvent(MotionEvent event) {
-            if (event.getActionMasked() == MotionEvent.ACTION_UP && mHeldButton != InputStub.BUTTON_UNDEFINED) {
+            int action = event.getActionMasked();
+            if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+                    && mHeldButton != InputStub.BUTTON_UNDEFINED) {
+                mInjector.sendMouseUp(mHeldButton, false);
+                mHeldButton = InputStub.BUTTON_UNDEFINED;
+            }
+        }
+
+        @Override
+        public void cancel() {
+            if (mHeldButton != InputStub.BUTTON_UNDEFINED) {
                 mInjector.sendMouseUp(mHeldButton, false);
                 mHeldButton = InputStub.BUTTON_UNDEFINED;
             }
@@ -214,6 +231,8 @@ public interface InputStrategyInterface {
             if (mInjector.tapToMove && !force)
                 return false;
 
+            if (mHeldButton != InputStub.BUTTON_UNDEFINED)
+                cancel();
             mInjector.sendMouseDown(button, true);
             mHeldButton = button;
             return true;
@@ -226,7 +245,17 @@ public interface InputStrategyInterface {
 
         @Override
         public void onMotionEvent(MotionEvent event) {
-            if (event.getActionMasked() == MotionEvent.ACTION_UP && mHeldButton != InputStub.BUTTON_UNDEFINED) {
+            int action = event.getActionMasked();
+            if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+                    && mHeldButton != InputStub.BUTTON_UNDEFINED) {
+                mInjector.sendMouseUp(mHeldButton, true);
+                mHeldButton = InputStub.BUTTON_UNDEFINED;
+            }
+        }
+
+        @Override
+        public void cancel() {
+            if (mHeldButton != InputStub.BUTTON_UNDEFINED) {
                 mInjector.sendMouseUp(mHeldButton, true);
                 mHeldButton = InputStub.BUTTON_UNDEFINED;
             }

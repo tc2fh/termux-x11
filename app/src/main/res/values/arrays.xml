@@ -60,6 +60,7 @@
         <item>no action</item>
         <item>toggle soft keyboard</item>
         <item>toggle additional key bar</item>
+        <item>toggle trackpad mode</item>
         <item>open preferences</item>
         <item>release pointer and keyboard capture</item>
         <item>toggle fullscreen</item>
