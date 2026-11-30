@@ -212,22 +212,32 @@ public interface InputStrategyInterface {
      */
     class TrackpadInputStrategy implements InputStrategyInterface {
         private final InputEventSender mInjector;
+        private final boolean mHardwareTouchpad;
 
         /** Mouse-button currently held down, or BUTTON_UNDEFINED otherwise. */
         private int mHeldButton = InputStub.BUTTON_UNDEFINED;
 
         public TrackpadInputStrategy(InputEventSender injector) {
+            this(injector, false);
+        }
+
+        public TrackpadInputStrategy(InputEventSender injector, boolean hardwareTouchpad) {
             if ((mInjector = injector) == null)
                 throw new NullPointerException();
+            mHardwareTouchpad = hardwareTouchpad;
         }
 
         @Override
         public void onTap(int button) {
+            if (!TrackpadPolicy.allowSurfaceClicks(mInjector.trackpadTapToClick, mHardwareTouchpad))
+                return;
             mInjector.sendMouseClick(button, true);
         }
 
         @Override
         public boolean onPressAndHold(int button, boolean force) {
+            if (!TrackpadPolicy.allowSurfaceClicks(mInjector.trackpadTapToClick, mHardwareTouchpad))
+                return false;
             if (mInjector.tapToMove && !force)
                 return false;
 

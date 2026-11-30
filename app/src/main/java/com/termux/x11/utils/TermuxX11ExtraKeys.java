@@ -40,7 +40,7 @@ public class TermuxX11ExtraKeys implements ExtraKeysView.IExtraKeysView {
     private boolean metaDown;
 
     /** Defines the key for extra keys */
-    public static final String DEFAULT_IVALUE_EXTRA_KEYS = "[['ESC','/',{key: '-', popup: '|'},'HOME','UP','END','PGUP','PREFERENCES'], ['TAB','CTRL','ALT','LEFT','DOWN','RIGHT','PGDN','KEYBOARD']]"; // Double row
+    public static final String DEFAULT_IVALUE_EXTRA_KEYS = ExtraKeysPolicy.OMARCHY_DEFAULT_EXTRA_KEYS;
 
     public TermuxX11ExtraKeys(@NonNull View.OnKeyListener eventlistener, MainActivity activity, ExtraKeysView extrakeysview) {
         mEventListener = eventlistener;
@@ -119,46 +119,47 @@ public class TermuxX11ExtraKeys implements ExtraKeysView.IExtraKeysView {
             // not a control char
             mActivity.getLorieView().sendTextEvent(key.getBytes(UTF_8));
         }
+
+        if (mActivity != null && ExtraKeysPolicy.shouldAutoUnsetModifiers(mActivity.useTermuxEKBarBehaviour, key)) {
+            unsetSpecialKeys();
+        }
     }
 
     public void unsetSpecialKeys() {
         if (mExtraKeysView == null)
             return;
 
-        if (Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.CTRL, true)))
-            mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_CTRL_LEFT, false);
-        if (Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.ALT, true)))
-            mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_ALT_LEFT, false);
-        if (Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.SHIFT, true)))
-            mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_SHIFT_LEFT, false);
-        if (Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.META, true)))
-            mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_META_LEFT, false);
+        // readSpecialButton(..., true) deactivates unlocked special buttons, which
+        // synchronously triggers onSpecialButtonStateChanged(..., false) to send key-up
+        // exactly once while keeping long-press-locked modifiers held.
+        mExtraKeysView.readSpecialButton(SpecialButton.CTRL, true);
+        mExtraKeysView.readSpecialButton(SpecialButton.ALT, true);
+        mExtraKeysView.readSpecialButton(SpecialButton.SHIFT, true);
+        mExtraKeysView.readSpecialButton(SpecialButton.META, true);
+    }
+
+    public void releaseAllSpecialKeys() {
+        if (mExtraKeysView != null)
+            mExtraKeysView.releaseAllSpecialButtons();
+    }
+
+    @Override
+    public void onSpecialButtonStateChanged(SpecialButton specialButton, boolean isActive) {
+        if (mActivity == null || mActivity.getLorieView() == null || specialButton == null)
+            return;
+
+        if (SpecialButton.CTRL.equals(specialButton))
+            mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_CTRL_LEFT, isActive);
+        else if (SpecialButton.ALT.equals(specialButton))
+            mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_ALT_LEFT, isActive);
+        else if (SpecialButton.SHIFT.equals(specialButton))
+            mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_SHIFT_LEFT, isActive);
+        else if (SpecialButton.META.equals(specialButton))
+            mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_META_LEFT, isActive);
     }
 
     @Override
     public boolean performExtraKeyButtonHapticFeedback(View view, ExtraKeyButton buttonInfo, Button button) {
-        MainActivity.handler.postDelayed(() -> {
-            boolean pressed;
-            switch (buttonInfo.key) {
-                case "CTRL":
-                    pressed = Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.CTRL, false));
-                    mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_CTRL_LEFT, pressed);
-                    break;
-                case "ALT":
-                    pressed = Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.ALT, false));
-                    mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_ALT_LEFT, pressed);
-                    break;
-                case "SHIFT":
-                    pressed = Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.SHIFT, false));
-                    mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_SHIFT_LEFT, pressed);
-                    break;
-                case "META":
-                    pressed = Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.META, false));
-                    mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_META_LEFT, pressed);
-                    break;
-            }
-        }, 100);
-
         return false;
     }
 
@@ -201,7 +202,7 @@ public class TermuxX11ExtraKeys implements ExtraKeysView.IExtraKeysView {
             // The mMap stores the extra key and style string values while loading properties
             // Check {@link #getExtraKeysInternalPropertyValueFromValue(String)} and
             // {@link #getExtraKeysStyleInternalPropertyValueFromValue(String)}
-            String extrakeys = MainActivity.getPrefs().extra_keys_config.get();
+            String extrakeys = ExtraKeysPolicy.resolveConfig(MainActivity.getPrefs().extra_keys_config.get());
             mExtraKeysInfo = new ExtraKeysInfo(extrakeys, "extra-keys-style", ExtraKeysConstants.CONTROL_CHARS_ALIASES);
         } catch (JSONException e) {
             Toast.makeText(MainActivity.getInstance(), "Could not load and set the \"extra-keys\" property from the properties file: " + e, Toast.LENGTH_LONG).show();

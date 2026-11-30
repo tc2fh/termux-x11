@@ -9,14 +9,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.AttributeSet;
+import android.util.TypedValue;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.ScheduledExecutorService;
 
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -103,6 +101,12 @@ public final class ExtraKeysView extends GridLayout {
          * can handle it depending on system settings.
          */
         boolean performExtraKeyButtonHapticFeedback(View view, ExtraKeyButton buttonInfo, Button button);
+
+        /**
+         * Called synchronously whenever a {@link SpecialButton}'s active state actually changes
+         * (tap toggle, long-press lock/unlock, or one-shot auto-release).
+         */
+        default void onSpecialButtonStateChanged(SpecialButton specialButton, boolean isActive) {}
     }
 
     /** Defines the default value for {@link #mButtonTextColor} */
@@ -185,8 +189,8 @@ public final class ExtraKeysView extends GridLayout {
      * and a swipe up action is done on an extra key. */
     private PopupWindow mPopupWindow;
 
-    private ScheduledExecutorService mScheduledExecutor;
     private Handler mHandler;
+    private Runnable mRepetitiveKeyRunnable;
     private SpecialButtonsLongHoldRunnable mSpecialButtonsLongHoldRunnable;
     private int mLongPressCount;
 
@@ -320,6 +324,8 @@ public final class ExtraKeysView extends GridLayout {
                 button.setText(buttonInfo.display);
                 button.setTextColor(mButtonTextColor);
                 button.setAllCaps(true);
+                button.setSingleLine(true);
+                button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
                 button.setPadding(0, 0, 0, 0);
 
                 button.setOnClickListener(view -> {
@@ -353,6 +359,8 @@ public final class ExtraKeysView extends GridLayout {
                         case MotionEvent.ACTION_CANCEL:
                             view.setBackgroundColor(mButtonBackgroundColor);
                             stopScheduledExecutors();
+                            if (mPopupWindow != null)
+                                dismissPopup();
                             return true;
 
                         case MotionEvent.ACTION_UP:
@@ -395,6 +403,17 @@ public final class ExtraKeysView extends GridLayout {
             mExtraKeysViewClient.onExtraKeyButtonClick(view, buttonInfo, button);
     }
 
+    void onSpecialButtonStateChanged(SpecialButtonState state, boolean isActive) {
+        if (mExtraKeysViewClient == null || mSpecialButtons == null)
+            return;
+        for (Map.Entry<SpecialButton, SpecialButtonState> entry : mSpecialButtons.entrySet()) {
+            if (entry.getValue() == state) {
+                mExtraKeysViewClient.onSpecialButtonStateChanged(entry.getKey(), isActive);
+                return;
+            }
+        }
+    }
+
     public void performExtraKeyButtonHapticFeedback(View view, ExtraKeyButton buttonInfo, Button button) {
         if (mExtraKeysViewClient != null) {
             // If client handled the feedback, then just return
@@ -435,13 +454,23 @@ public final class ExtraKeysView extends GridLayout {
         stopScheduledExecutors();
         mLongPressCount = 0;
         if (mRepetitiveKeys.contains(buttonInfo.key)) {
-            // Auto repeat key if long pressed until ACTION_UP stops it by calling stopScheduledExecutors.
-            // Currently, only one (last) repeat key can run at a time. Old ones are stopped.
-            mScheduledExecutor = Executors.newSingleThreadScheduledExecutor();
-            mScheduledExecutor.scheduleWithFixedDelay(() -> {
-                mLongPressCount++;
-                onExtraKeyButtonClick(view, buttonInfo, button);
-            }, mLongPressTimeout, mLongPressRepeatDelay, TimeUnit.MILLISECONDS);
+            // Auto repeat key on the main looper until ACTION_UP/ACTION_CANCEL stops it
+            // via stopScheduledExecutors(), keeping callbacks and UI updates strictly on the UI thread.
+            if (mHandler == null)
+                mHandler = new Handler(Looper.getMainLooper());
+            mRepetitiveKeyRunnable = new Runnable() {
+                @Override
+                public void run() {
+                    if (mRepetitiveKeyRunnable != this)
+                        return;
+                    mLongPressCount++;
+                    onExtraKeyButtonClick(view, buttonInfo, button);
+                    if (mRepetitiveKeyRunnable == this && mHandler != null) {
+                        mHandler.postDelayed(this, mLongPressRepeatDelay);
+                    }
+                }
+            };
+            mHandler.postDelayed(mRepetitiveKeyRunnable, mLongPressTimeout);
         } else if (isSpecialButton(buttonInfo)) {
             // Lock the key if long pressed by running mSpecialButtonsLongHoldRunnable after
             // waiting for mLongPressTimeout milliseconds. If user does not long press, then the
@@ -457,9 +486,9 @@ public final class ExtraKeysView extends GridLayout {
     }
 
     public void stopScheduledExecutors() {
-        if (mScheduledExecutor != null) {
-            mScheduledExecutor.shutdownNow();
-            mScheduledExecutor = null;
+        if (mRepetitiveKeyRunnable != null && mHandler != null) {
+            mHandler.removeCallbacks(mRepetitiveKeyRunnable);
+            mRepetitiveKeyRunnable = null;
         }
 
         if (mSpecialButtonsLongHoldRunnable != null && mHandler != null) {
@@ -496,6 +525,8 @@ public final class ExtraKeysView extends GridLayout {
         }
         button.setText(extraButton.display);
         button.setAllCaps(true);
+        button.setSingleLine(true);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         button.setPadding(0, 0, 0, 0);
         button.setMinHeight(0);
         button.setMinWidth(0);
@@ -547,6 +578,22 @@ public final class ExtraKeysView extends GridLayout {
             state.setIsActive(false);
 
         return true;
+    }
+
+    /**
+     * Unlocks and deactivates every special button, synchronously notifying the client
+     * once for each modifier that was active so no key-down stays stuck across bar dismiss,
+     * adapter rebuild, pause/stop, or PiP transitions.
+     */
+    public void releaseAllSpecialButtons() {
+        if (mSpecialButtons == null)
+            return;
+        for (SpecialButtonState state : mSpecialButtons.values()) {
+            if (state == null)
+                continue;
+            state.setIsLocked(false);
+            state.setIsActive(false);
+        }
     }
 
     public Button createSpecialButton(String buttonKey, boolean needUpdate) {

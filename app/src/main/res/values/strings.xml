@@ -14,6 +14,10 @@
     <string name="trackpad_mode_button">Toggle trackpad mode</string>
     <string name="trackpad_mode_on">Trackpad mode on</string>
     <string name="trackpad_mode_off">Direct touch mode</string>
+    <string name="trackpad_left_click">Left</string>
+    <string name="trackpad_right_click">Right</string>
+    <string name="trackpad_left_click_desc">Left mouse button</string>
+    <string name="trackpad_right_click_desc">Right mouse button</string>
     <string name="extra_keys_config_desc">Here you can set value of extra-keys variable like in Termux app (read <a href="http://wiki.termux.com/wiki/Touch_Keyboard#Extra_Keys_Row">this</a>) and more \n
 E.g. <b>META</b> for <i>META key</i>, \n
 <b>KEYBOARD</b> for <i>soft keyboard toggling key</i>, \n
@@ -71,6 +75,7 @@ E.g. <b>META</b> for <i>META key</i>, \n
     <string name="lorie_pref_pointerCapture_summary">Intercept all hardware pointer events. Pointer is back to Android after pressing Escape key.</string>
     <string name="lorie_pref_transformCapturedPointer">Transform captured pointer movements</string>
     <string name="lorie_pref_capturedPointerSpeedFactor">Captured pointer speed factor, %</string>
+    <string name="lorie_pref_trackpadTapToClick">Tap trackpad to click</string>
     <string name="lorie_pref_tapToMove">Enable tap-to-move for touchpads</string>
 
     <string name="lorie_pref_showAdditionalKbd">Show additional keyboard</string>

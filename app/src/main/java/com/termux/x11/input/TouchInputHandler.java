@@ -87,6 +87,7 @@ public class TouchInputHandler {
     private final HardwareMouseListener mHMListener = new HardwareMouseListener();
     private final DexListener mDexListener;
     private final TouchInputHandler mTouchpadHandler;
+    private final boolean mHardwareTouchpad;
 
     /** Used to disambiguate a 2-finger gesture as a swipe or a pinch. */
     private final SwipeDetector mSwipePinchDetector;
@@ -175,6 +176,7 @@ public class TouchInputHandler {
         if (injector == null)
             throw new NullPointerException();
 
+        mHardwareTouchpad = isTouchpad;
         mRenderData = renderData != null ? renderData :new RenderData();
         mInjector = injector;
         mActivity = activity;
@@ -412,9 +414,9 @@ public class TouchInputHandler {
         if (mGestureListener != null)
             mGestureListener.cancelPendingTaps();
 
-        if (mTouchpadHandler == null) {
+        if (mHardwareTouchpad) {
             mInputMode = InputMode.TRACKPAD;
-            mInputStrategy = new InputStrategyInterface.TrackpadInputStrategy(mInjector);
+            mInputStrategy = new InputStrategyInterface.TrackpadInputStrategy(mInjector, true);
         } else if (inputMode == InputMode.TOUCH) {
             mInputMode = InputMode.TOUCH;
             mInputStrategy = new InputStrategyInterface.NullInputStrategy();
@@ -423,7 +425,7 @@ public class TouchInputHandler {
             mInputStrategy = new InputStrategyInterface.SimulatedTouchInputStrategy(mRenderData, mInjector, mActivity);
         } else {
             mInputMode = InputMode.TRACKPAD;
-            mInputStrategy = new InputStrategyInterface.TrackpadInputStrategy(mInjector);
+            mInputStrategy = new InputStrategyInterface.TrackpadInputStrategy(mInjector, false);
         }
     }
 
@@ -433,6 +435,10 @@ public class TouchInputHandler {
 
     public void setTapToMove(boolean enabled) {
         mInjector.tapToMove = enabled;
+    }
+
+    public void setTrackpadTapToClick(boolean enabled) {
+        mInjector.trackpadTapToClick = enabled;
     }
 
     public void setScaleTouchpad(boolean enabled) {
@@ -469,6 +475,7 @@ public class TouchInputHandler {
         int mode = TrackpadPolicy.normaliseMode(p.touchMode.get());
         setInputMode(mode);
         mInjector.tapToMove = p.tapToMove.get();
+        mInjector.trackpadTapToClick = p.trackpadTapToClick.get();
         mInjector.preferScancodes = p.preferScancodes.get();
         mInjector.pointerCapture = p.pointerCapture.get();
         mInjector.scaleTouchpad = p.scaleTouchpad.get() &&
@@ -737,6 +744,11 @@ public class TouchInputHandler {
             if (button == InputStub.BUTTON_UNDEFINED)
                 return;
 
+            if (mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy
+                    && !TrackpadPolicy.allowSurfaceClicks(mInjector.trackpadTapToClick, mHardwareTouchpad)) {
+                return;
+            }
+
             if (!(mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy)) {
                 if (screenPointLiesOutsideImageBoundary(x, y))
                     return;
@@ -757,7 +769,8 @@ public class TouchInputHandler {
             if (e.getPointerCount() == 1) {
                 switch(e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        if (mInjector.tapToMove && mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy) {
+                        if (mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy
+                                && TrackpadPolicy.allowSurfaceDoubleTapDrag(mInjector.trackpadTapToClick, mInjector.tapToMove, mHardwareTouchpad)) {
                             mGestureListenerHandler.removeMessages(InputStub.BUTTON_LEFT);
                             if (mInputStrategy.onPressAndHold(InputStub.BUTTON_LEFT, true))
                                 mIsDragging = true;
@@ -780,6 +793,11 @@ public class TouchInputHandler {
         public void onLongPress(int pointerCount, float x, float y) {
             int button = mouseButtonFromPointerCount(pointerCount);
             if (button == InputStub.BUTTON_UNDEFINED) {
+                return;
+            }
+
+            if (mInputStrategy instanceof InputStrategyInterface.TrackpadInputStrategy
+                    && !TrackpadPolicy.allowSurfaceClicks(mInjector.trackpadTapToClick, mHardwareTouchpad)) {
                 return;
             }
 
