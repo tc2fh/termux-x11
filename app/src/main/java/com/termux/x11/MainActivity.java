@@ -100,7 +100,7 @@ public class MainActivity extends AppCompatActivity {
     private static boolean externalKeyboardConnected = false;
     private View.OnKeyListener mLorieKeyListener;
     private boolean filterOutWinKey = false;
-    boolean useTermuxEKBarBehaviour = false;
+    public boolean useTermuxEKBarBehaviour = false;
     private boolean isInPictureInPictureMode = false;
     /**
      * r12: whether the extra-key bar is on screen in THIS activity. Starts false
@@ -110,6 +110,10 @@ public class MainActivity extends AppCompatActivity {
      */
     private boolean extraKeysVisible = false;
     private ImageButton trackpadModeButton;
+    private View trackpadClickButtons;
+    private View trackpadLeftClickButton;
+    private View trackpadRightClickButton;
+    private final TrackpadPolicy.HeldButtonTracker trackpadClickTracker = new TrackpadPolicy.HeldButtonTracker();
 
     public static Prefs prefs = null;
 
@@ -180,6 +184,7 @@ public class MainActivity extends AppCompatActivity {
 
         prefs = new Prefs(this);
         showIMEWhileExternalConnected = prefs.showIMEWhileExternalConnected.get();
+        useTermuxEKBarBehaviour = prefs.useTermuxEKBarBehaviour.get();
         String rawTouchMode = prefs.touchMode.get();
         int normalisedTouchMode = TrackpadPolicy.normaliseMode(rawTouchMode);
         if (!String.valueOf(normalisedTouchMode).equals(rawTouchMode))
@@ -220,6 +225,7 @@ public class MainActivity extends AppCompatActivity {
         mInputHandler.setInputMode(TrackpadPolicy.normaliseMode(prefs.touchMode.get()));
         mInputHandler.setTrackpadSpeedFactor(TrackpadPolicy.clampSpeedFactor(prefs.trackpadSpeedFactor.get()));
         mInputHandler.setTapToMove(prefs.tapToMove.get());
+        mInputHandler.setTrackpadTapToClick(prefs.trackpadTapToClick.get());
         mLorieKeyListener = (v, k, e) -> {
             InputDevice dev = e.getDevice();
             boolean result = mInputHandler.sendKeyEvent(e);
@@ -287,6 +293,7 @@ public class MainActivity extends AppCompatActivity {
         initMouseAuxButtons();
         initExtraKeysButton();
         initTrackpadModeButton();
+        initTrackpadClickButtons();
 
         if (SDK_INT >= VERSION_CODES.TIRAMISU
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PERMISSION_GRANTED
@@ -342,6 +349,9 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onStop() {
+        releaseTrackpadClickButtons();
+        if (mExtraKeys != null)
+            mExtraKeys.releaseAllSpecialKeys();
         startedForInput = false;
         KeyInterceptor.recheck();
         super.onStop();
@@ -663,7 +673,7 @@ public class MainActivity extends AppCompatActivity {
         if ("additionalKbdVisible".equals(key))
             return;
 
-        if ("touchMode".equals(key) || "trackpadSpeedFactor".equals(key) || "tapToMove".equals(key)) {
+        if ("touchMode".equals(key) || "trackpadSpeedFactor".equals(key) || "tapToMove".equals(key) || "trackpadTapToClick".equals(key)) {
             runOnUiThread(() -> applyTrackpadPreferenceFastPath(key));
             return;
         }
@@ -698,6 +708,8 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.mouse_buttons).setVisibility(prefs.showMouseHelper.get() && "1".equals(prefs.touchMode.get()) && LorieView.connected() ? View.VISIBLE : View.GONE);
         showMouseAuxButtons(prefs.showMouseHelper.get());
         showStylusAuxButtons(prefs.showStylusClickOverride.get());
+        if (!TrackpadPolicy.isTrackpad(currentInputMode()))
+            releaseTrackpadClickButtons();
 
         getTerminalToolbarViewPager().setAlpha(isInPictureInPictureMode ? 0.f : ((float) prefs.opacityEKBar.get())/100);
 
@@ -724,6 +736,9 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public void onPause() {
+        releaseTrackpadClickButtons();
+        if (mExtraKeys != null)
+            mExtraKeys.releaseAllSpecialKeys();
         inputMethodManager.hideSoftInputFromWindow(getWindow().getDecorView().getRootView().getWindowToken(), 0);
 
         for (StatusBarNotification notification: mNotificationManager.getActiveNotifications())
@@ -753,6 +768,8 @@ public class MainActivity extends AppCompatActivity {
         pager.setVisibility(showNow ? View.VISIBLE : View.INVISIBLE);
 
         if (showNow) {
+            if (mExtraKeys != null)
+                mExtraKeys.releaseAllSpecialKeys();
             pager.setAdapter(new X11ToolbarViewPager.PageAdapter(this, (v, k, e) -> mInputHandler.sendKeyEvent(e)));
             pager.clearOnPageChangeListeners();
             pager.addOnPageChangeListener(new X11ToolbarViewPager.OnPageChangeListener(this, pager));
@@ -761,7 +778,7 @@ public class MainActivity extends AppCompatActivity {
             parent.removeView(pager);
             parent.addView(pager, 0);
             if (mExtraKeys != null)
-                mExtraKeys.unsetSpecialKeys();
+                mExtraKeys.releaseAllSpecialKeys();
         }
 
         ViewGroup.LayoutParams layoutParams = pager.getLayoutParams();
@@ -839,6 +856,53 @@ public class MainActivity extends AppCompatActivity {
         layoutExtraKeysButton();
     }
 
+    @SuppressLint("ClickableViewAccessibility")
+    private void initTrackpadClickButtons() {
+        trackpadClickButtons = findViewById(R.id.trackpad_click_buttons);
+        trackpadLeftClickButton = findViewById(R.id.trackpad_left_click);
+        trackpadRightClickButton = findViewById(R.id.trackpad_right_click);
+        bindTrackpadClickButton(trackpadLeftClickButton, InputStub.BUTTON_LEFT);
+        bindTrackpadClickButton(trackpadRightClickButton, InputStub.BUTTON_RIGHT);
+        layoutExtraKeysButton();
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void bindTrackpadClickButton(View button, int mouseButton) {
+        if (button == null)
+            return;
+        button.setOnTouchListener((v, e) -> {
+            LorieView lorieView = getLorieView();
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    v.setPressed(true);
+                    if (trackpadClickTracker.onDown(mouseButton) && lorieView != null)
+                        lorieView.sendMouseEvent(0, 0, mouseButton, true, true);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.setPressed(false);
+                    if (trackpadClickTracker.onUpOrCancel(mouseButton) && lorieView != null)
+                        lorieView.sendMouseEvent(0, 0, mouseButton, false, true);
+                    return true;
+                default:
+                    return true;
+            }
+        });
+    }
+
+    private void releaseTrackpadClickButtons() {
+        int[] held = trackpadClickTracker.releaseAll();
+        LorieView lorieView = getLorieView();
+        if (lorieView != null) {
+            for (int button : held)
+                lorieView.sendMouseEvent(0, 0, button, false, true);
+        }
+        if (trackpadLeftClickButton != null)
+            trackpadLeftClickButton.setPressed(false);
+        if (trackpadRightClickButton != null)
+            trackpadRightClickButton.setPressed(false);
+    }
+
     private int currentInputMode() {
         if (mInputHandler != null)
             return mInputHandler.getInputMode();
@@ -859,6 +923,8 @@ public class MainActivity extends AppCompatActivity {
         if ("touchMode".equals(key)) {
             int prevMode = mInputHandler.getInputMode();
             int nextMode = TrackpadPolicy.normaliseMode(prefs.touchMode.get());
+            if (!TrackpadPolicy.isTrackpad(nextMode))
+                releaseTrackpadClickButtons();
             if (prevMode != nextMode) {
                 mInputHandler.setInputMode(nextMode);
                 wakeCursorIfNeeded(prevMode, nextMode);
@@ -872,6 +938,8 @@ public class MainActivity extends AppCompatActivity {
             mInputHandler.setTrackpadSpeedFactor(TrackpadPolicy.clampSpeedFactor(prefs.trackpadSpeedFactor.get()));
         } else if ("tapToMove".equals(key)) {
             mInputHandler.setTapToMove(prefs.tapToMove.get());
+        } else if ("trackpadTapToClick".equals(key)) {
+            mInputHandler.setTrackpadTapToClick(prefs.trackpadTapToClick.get());
         }
     }
 
@@ -890,6 +958,8 @@ public class MainActivity extends AppCompatActivity {
                 return;
             int prevMode = currentInputMode();
             int nextMode = enabled ? TrackpadPolicy.MODE_TRACKPAD : TrackpadPolicy.MODE_TOUCH;
+            if (!enabled)
+                releaseTrackpadClickButtons();
             if (mInputHandler != null) {
                 if (prevMode != nextMode)
                     mInputHandler.setInputMode(nextMode);
@@ -935,6 +1005,17 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    public void applyTrackpadTapToClick(boolean enabled) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed())
+                return;
+            if (prefs != null)
+                prefs.trackpadTapToClick.put(enabled);
+            if (mInputHandler != null)
+                mInputHandler.setTrackpadTapToClick(enabled);
+        });
+    }
+
     /**
      * r12: the floating buttons follow the surface (visible while the X view is,
      * gone on the disconnected stub and in PiP) and ride above the extra-key bar
@@ -962,6 +1043,15 @@ public class MainActivity extends AppCompatActivity {
             trackpadBtn.setTranslationY(state.translationY);
             trackpadBtn.setSelected(state.active);
             trackpadBtn.setContentDescription(getString(state.active ? R.string.trackpad_mode_on : R.string.trackpad_mode_off));
+        }
+
+        View clickBar = trackpadClickButtons != null ? trackpadClickButtons : findViewById(R.id.trackpad_click_buttons);
+        if (clickBar != null) {
+            TrackpadPolicy.ClickBarState clickState = TrackpadPolicy.clickBarState(
+                    LorieView.connected(), isInPictureInPictureMode, currentInputMode(), toolbarHeightPx);
+            clickBar.setVisibility(clickState.visible ? View.VISIBLE : View.GONE);
+            clickBar.setAlpha(clickState.visible ? 1.f : 0.f);
+            clickBar.setTranslationY(clickState.translationY);
         }
     }
 
@@ -1206,6 +1296,11 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, @NonNull Configuration newConfig) {
         this.isInPictureInPictureMode = isInPictureInPictureMode;
+        if (isInPictureInPictureMode) {
+            releaseTrackpadClickButtons();
+            if (mExtraKeys != null)
+                mExtraKeys.releaseAllSpecialKeys();
+        }
         final ViewPager pager = getTerminalToolbarViewPager();
         pager.setAlpha(isInPictureInPictureMode ? 0.f : ((float) prefs.opacityEKBar.get())/100);
         findViewById(R.id.mouse_buttons).setAlpha(isInPictureInPictureMode ? 0.f : 0.7f);
@@ -1319,6 +1414,8 @@ public class MainActivity extends AppCompatActivity {
     void clientConnectedStateChanged() {
         runOnUiThread(()-> {
             boolean connected = LorieView.connected();
+            if (!connected)
+                releaseTrackpadClickButtons();
             setTerminalToolbarView();
             showMouseAuxButtons(prefs.showMouseHelper.get());
             findViewById(R.id.stub).setVisibility(connected?View.INVISIBLE:View.VISIBLE);

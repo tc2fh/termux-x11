@@ -168,6 +168,7 @@ public class ExtraKeysConstants {
         put("ESCAPE", "ESC");
         put("CONTROL", "CTRL");
         put("SHFT", "SHIFT");
+        put("SUPER", "META");
         put("RETURN", "ENTER"); // Technically different keys, but most applications won't see the difference
         put("FUNCTION", "FN");
         // no alias for ALT

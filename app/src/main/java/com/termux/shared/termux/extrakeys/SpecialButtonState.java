@@ -37,9 +37,13 @@ public class SpecialButtonState {
 
     /** Set {@link #isActive}. */
     public void setIsActive(boolean value) {
+        boolean changed = isActive != value;
         isActive = value;
         for (Button button : buttons) {
             button.setTextColor(value ? mExtraKeysView.getButtonActiveTextColor() : mExtraKeysView.getButtonTextColor());
+        }
+        if (changed && mExtraKeysView != null) {
+            mExtraKeysView.onSpecialButtonStateChanged(this, value);
         }
     }
 

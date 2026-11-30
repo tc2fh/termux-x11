@@ -4,6 +4,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:splitMotionEvents="true"
     android:background="@android:color/black">
 
     <FrameLayout
@@ -281,6 +282,49 @@
         android:layout_height="1dp"
         android:background="@android:color/transparent"
         android:layout_gravity="bottom|center" />
+
+    <LinearLayout
+        android:id="@+id/trackpad_click_buttons"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="8dp"
+        android:layout_marginBottom="4dp"
+        android:orientation="horizontal"
+        android:splitMotionEvents="true"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/trackpad_left_click"
+            android:layout_width="76dp"
+            android:layout_height="36dp"
+            android:background="@drawable/trackpad_click_button_bg"
+            android:clickable="true"
+            android:contentDescription="@string/trackpad_left_click_desc"
+            android:focusable="false"
+            android:focusableInTouchMode="false"
+            android:gravity="center"
+            android:text="@string/trackpad_left_click"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/trackpad_right_click"
+            android:layout_width="76dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/trackpad_click_button_bg"
+            android:clickable="true"
+            android:contentDescription="@string/trackpad_right_click_desc"
+            android:focusable="false"
+            android:focusableInTouchMode="false"
+            android:gravity="center"
+            android:text="@string/trackpad_right_click"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
     <!-- r12: the extra-key bar starts hidden and this button summons it. It sits
          in the bottom-right corner, clear of the mouse helper (bottom|centre), and
