@@ -62,6 +62,7 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.math.MathUtils;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.viewpager.widget.ViewPager;
 
 import com.termux.x11.input.InputEventSender;
@@ -112,6 +113,7 @@ public class MainActivity extends AppCompatActivity {
 
     private static boolean oldFullscreen = false, oldHideCutout = false;
     private final SharedPreferences.OnSharedPreferenceChangeListener preferencesChangedListener = (__, key) -> onPreferencesChanged(key);
+    private final Runnable preferencesChangedCallback = this::onPreferencesChangedCallback;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @SuppressLint("UnspecifiedRegisterReceiverFlag")
@@ -150,6 +152,12 @@ public class MainActivity extends AppCompatActivity {
     @SuppressLint("StaticFieldLeak")
     private static MainActivity instance;
 
+    private static volatile Runnable onWindowFocusRegained;
+
+    public static void setOnWindowFocusRegained(Runnable listener) {
+        onWindowFocusRegained = listener;
+    }
+
     public MainActivity() {
         instance = this;
     }
@@ -168,6 +176,7 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
 
         prefs = new Prefs(this);
+        showIMEWhileExternalConnected = prefs.showIMEWhileExternalConnected.get();
         int modeValue = Integer.parseInt(prefs.touchMode.get()) - 1;
         if (modeValue > 2)
             prefs.touchMode.put("1");
@@ -298,6 +307,11 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         unregisterReceiver(receiver);
+        if (prefs != null)
+            prefs.get().unregisterOnSharedPreferenceChangeListener(preferencesChangedListener);
+        handler.removeCallbacks(preferencesChangedCallback);
+        if (instance == this)
+            instance = null;
         super.onDestroy();
         // r8: a destroyed activity never keeps a docked keyboard or mouse.
         KeyInterceptor.recheck();
@@ -639,8 +653,8 @@ public class MainActivity extends AppCompatActivity {
         if ("additionalKbdVisible".equals(key))
             return;
 
-        handler.removeCallbacks(this::onPreferencesChangedCallback);
-        handler.postDelayed(this::onPreferencesChangedCallback, 100);
+        handler.removeCallbacks(preferencesChangedCallback);
+        handler.postDelayed(preferencesChangedCallback, 100);
     }
 
     @SuppressLint("UnsafeIntentLaunch")
@@ -1019,6 +1033,11 @@ public class MainActivity extends AppCompatActivity {
                 && getLorieView().getDisplay().getDisplayId() != Display.DEFAULT_DISPLAY;
         KeyboardCapture.apply(this, hasFocus && (onExternalDisplay || SamsungDexUtils.checkDeXEnabled(this)));
         applyPhoshdroidPadding();
+        if (hasFocus) {
+            Runnable cb = onWindowFocusRegained;
+            if (cb != null)
+                handler.post(cb);
+        }
     }
 
     @Override
@@ -1060,14 +1079,13 @@ public class MainActivity extends AppCompatActivity {
      */
     public static void toggleKeyboardVisibility(Context context) {
         Log.d("MainActivity", "Toggling keyboard visibility");
-        if(inputMethodManager != null) {
+        MainActivity activity = getInstance();
+        if (inputMethodManager != null && activity != null) {
             android.util.Log.d("toggleKeyboardVisibility", "externalKeyboardConnected " + externalKeyboardConnected + " showIMEWhileExternalConnected " + showIMEWhileExternalConnected);
-            if (!externalKeyboardConnected || showIMEWhileExternalConnected)
-                inputMethodManager.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
-            else
-                inputMethodManager.hideSoftInputFromWindow(getInstance().getWindow().getDecorView().getRootView().getWindowToken(), 0);
-
-            getInstance().getLorieView().requestFocus();
+            inputMethodManager.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+            LorieView view = activity.getLorieView();
+            if (view != null)
+                view.requestFocus();
         }
     }
 
@@ -1094,38 +1112,35 @@ public class MainActivity extends AppCompatActivity {
      *
      * The [isImeVisible] check is what makes the call idempotent, and [LorieView] reports itself
      * as a text editor (`onCheckIsTextEditor`), which is what `showSoftInput` requires before it
-     * will raise a keyboard for a view. That is the request the platform's own text-focus rules
-     * know about; `toggleSoftInput(SHOW_FORCED, …)` — the call the extra-keys button has always
-     * used on this fork — stays behind it as the fallback for a window where `showSoftInput`
-     * declines (no focus at the moment the guest's record arrives, or an IME that answers false).
+     * will raise a keyboard for a view. When `showSoftInput` declines, we fall back to the
+     * idempotent [WindowInsetsControllerCompat.show] request rather than a forced toggle.
      * Focusing the LorieView first is not optional either way: it owns the activity's
      * [android.view.inputmethod.InputConnection], which is where composed text has to go.
      *
-     * Honours the same rule as [setExternalKeyboardConnected]: with a hardware keyboard attached
-     * and `showIMEWhileExternalConnected` off, no soft keyboard is shown at all.
+     * Hardware-keyboard suppression is decided upstream by the host's [ImeFocusRule] and
+     * [HardwareKeyboardUse]; here we only gate on the activity being alive, started, and focused
+     * so a background guest event can never pop the IME over another Android activity.
      *
      * @return true when the keyboard was already up or the show was requested, false when nothing
-     *         could be shown (no activity, or a hardware keyboard rules the soft one out)
+     *         could be shown (no active focused activity or view)
      */
-    @SuppressWarnings("deprecation")
     public static boolean showKeyboard() {
         MainActivity activity = getInstance();
         if (activity == null || inputMethodManager == null)
             return false;
-        if (externalKeyboardConnected && !showIMEWhileExternalConnected) {
-            Log.d("MainActivity", "showKeyboard: suppressed, hardware keyboard attached");
+        if (activity.isFinishing() || activity.isDestroyed()
+                || !activity.isStartedForInput() || !activity.hasWindowFocus())
             return false;
-        }
         if (isImeVisible(activity))
             return true;
         LorieView view = activity.getLorieView();
-        if (view == null)
+        if (view == null || !view.isAttachedToWindow() || view.getVisibility() != View.VISIBLE)
             return false;
         view.requestFocus();
         if (inputMethodManager.showSoftInput(view, 0))
             return true;
-        Log.d("MainActivity", "showKeyboard: showSoftInput declined, falling back to the toggle");
-        inputMethodManager.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+        Log.d("MainActivity", "showKeyboard: showSoftInput declined, falling back to WindowInsetsControllerCompat");
+        new WindowInsetsControllerCompat(activity.getWindow(), view).show(WindowInsetsCompat.Type.ime());
         return true;
     }
 
@@ -1133,16 +1148,29 @@ public class MainActivity extends AppCompatActivity {
      * Hides the soft keyboard, idempotently: calling it with the keyboard already down changes
      * nothing, and it never brings it up.
      *
-     * @return true when the keyboard is (or was already) down
+     * @return true when the keyboard is (or was already) down or the hide was requested
      */
     public static boolean hideKeyboard() {
         MainActivity activity = getInstance();
         if (activity == null || inputMethodManager == null)
             return false;
+        if (activity.isFinishing() || activity.isDestroyed())
+            return false;
         if (!isImeVisible(activity))
             return true;
-        View decor = activity.getWindow().getDecorView();
-        return inputMethodManager.hideSoftInputFromWindow(decor.getWindowToken(), 0);
+        View view = activity.getLorieView();
+        if (view == null || view.getWindowToken() == null)
+            view = activity.getWindow().getDecorView();
+        if (view.getWindowToken() == null)
+            return false;
+        if (inputMethodManager.hideSoftInputFromWindow(view.getWindowToken(), 0))
+            return true;
+        if (isImeVisible(activity)) {
+            Log.d("MainActivity", "hideKeyboard: hideSoftInputFromWindow declined, falling back to WindowInsetsControllerCompat");
+            new WindowInsetsControllerCompat(activity.getWindow(), view).hide(WindowInsetsCompat.Type.ime());
+            return true;
+        }
+        return true;
     }
 
     @SuppressWarnings("SameParameterValue")
@@ -1194,12 +1222,15 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public void setExternalKeyboardConnected(boolean connected) {
+        boolean wasConnected = externalKeyboardConnected;
         externalKeyboardConnected = connected;
         EditText textInput = findViewById(R.id.terminal_toolbar_text_input);
         if (textInput != null)
-            textInput.setShowSoftInputOnFocus(!connected || showIMEWhileExternalConnected);
-        if (connected && !showIMEWhileExternalConnected)
+            textInput.setShowSoftInputOnFocus(true);
+        if (!wasConnected && connected && !showIMEWhileExternalConnected && inputMethodManager != null)
             inputMethodManager.hideSoftInputFromWindow(getWindow().getDecorView().getRootView().getWindowToken(), 0);
-        getLorieView().requestFocus();
+        LorieView view = getLorieView();
+        if (view != null)
+            view.requestFocus();
     }
 }
